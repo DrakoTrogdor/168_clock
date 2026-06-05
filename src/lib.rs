@@ -79,16 +79,14 @@ const SAMPLE_COUNT: u32 = 4; // 4x MSAA for smooth curves and thin hands.
 // Day names, clockwise from the top (Sunday).
 const DAY_NAMES: [&str; 7] = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
 
-// One distinct color per day, going clockwise from the top (Sunday).
-const DAY_COLORS: [[f32; 3]; 7] = [
-    [0.90, 0.22, 0.27], // Sun  - red
-    [0.95, 0.45, 0.17], // Mon  - orange
-    [0.97, 0.78, 0.31], // Tue  - yellow
-    [0.42, 0.73, 0.40], // Wed  - green
-    [0.20, 0.66, 0.60], // Thu  - teal
-    [0.27, 0.50, 0.78], // Fri  - blue
-    [0.62, 0.35, 0.85], // Sat  - purple
-];
+// Raid edition: the bezel is muted gray every day except the two raid nights,
+// Thursday and Friday, which are green. (Clockwise from the top, Sunday.)
+const DAY_COLORS: [[f32; 3]; 7] = {
+    const GRAY: [f32; 3] = [0.38, 0.41, 0.46];
+    const GREEN: [f32; 3] = [0.27, 0.70, 0.39];
+    //  Sun   Mon   Tue   Wed   Thu    Fri    Sat
+    [GRAY, GRAY, GRAY, GRAY, GREEN, GREEN, GRAY]
+};
 
 #[repr(C)]
 #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
@@ -361,22 +359,37 @@ fn lerp3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
     ]
 }
 
-/// Color of the numbers on the hands. `weekday` is true Mon-Fri. On weekends,
-/// or outside business hours on a weekday, they keep the dark "engraved" color.
-/// During business hours on a weekday (9:00-17:00 inclusive) they sweep
-/// green -> amber -> red, peaking at amber exactly at noon (the split point,
-/// since noon is not the midpoint of the 9am-5pm span).
-fn hand_number_color(weekday: bool, tod: f64) -> [f32; 3] {
+/// The raid window `(start_hour, end_hour)` in local wall-clock hours for the
+/// given day of week (Sun=0 .. Sat=6), or `None` on non-raid days. These are
+/// Eastern times; the clock shows local time, so this assumes the machine is on
+/// Eastern. (Running elsewhere, shift these to taste.)
+fn raid_window(dow: usize) -> Option<(f64, f64)> {
+    match dow {
+        4 => Some((20.0, 22.0)), // Thursday 8pm–10pm ET
+        5 => Some((19.0, 21.0)), // Friday 7pm–9pm ET
+        _ => None,
+    }
+}
+
+/// Color of the numbers on the hands for day-of-week `dow` at time-of-day `tod`.
+/// Outside a raid window they keep the dark "engraved" color; inside one they
+/// sweep green -> amber -> red, peaking at amber at the window's midpoint.
+fn hand_number_color(dow: usize, tod: f64) -> [f32; 3] {
     const DARK: [f32; 3] = [0.10, 0.11, 0.13];
     const GREEN: [f32; 3] = [0.16, 0.66, 0.24];
     const AMBER: [f32; 3] = [0.96, 0.66, 0.04];
     const RED: [f32; 3] = [0.85, 0.16, 0.14];
-    if !weekday || !(9.0..=17.0).contains(&tod) {
-        DARK
-    } else if tod <= 12.0 {
-        lerp3(GREEN, AMBER, ((tod - 9.0) / 3.0) as f32) // 9am green -> noon amber
+    let Some((start, end)) = raid_window(dow) else {
+        return DARK;
+    };
+    if !(start..=end).contains(&tod) {
+        return DARK;
+    }
+    let mid = (start + end) / 2.0;
+    if tod <= mid {
+        lerp3(GREEN, AMBER, ((tod - start) / (mid - start)) as f32) // start green -> mid amber
     } else {
-        lerp3(AMBER, RED, ((tod - 12.0) / 5.0) as f32) // noon amber -> 5pm red
+        lerp3(AMBER, RED, ((tod - mid) / (end - mid)) as f32) // mid amber -> end red
     }
 }
 
@@ -489,19 +502,19 @@ fn build_clock(v: &mut Vec<Vertex>, sx: f32, sy: f32) {
         add_seg(v, [0.955 * dx, 0.955 * dy], [inner * dx, inner * dy], w, [0.10, 0.11, 0.13]);
     }
 
-    // 168 hour ticks. Day boundaries (every 24h) are long and white; the 9am-5pm
-    // work hours on Mon-Fri are highlighted in green.
+    // 168 hour ticks. Day boundaries (every 24h) are long and white; the raid
+    // hours (Thu 8-10pm, Fri 7-9pm) are highlighted in green.
     for i in 0..168 {
         let f = i as f64 / 168.0;
         let (dx, dy) = dir(f);
         let day = i / 24; // 0=Sun .. 6=Sat
         let hour = i % 24;
         let day_start = hour == 0;
-        let work_hours = (1..=5).contains(&day) && (9..=17).contains(&hour);
+        let raid_hours = raid_window(day).is_some_and(|(s, e)| (s..=e).contains(&(hour as f64)));
         let (inner, w, col) = if day_start {
             (0.73, 0.0055, [1.0, 1.0, 1.0])
-        } else if work_hours {
-            (0.78, 0.0032, [0.27, 0.85, 0.42]) // Mon-Fri 9am-5pm, green
+        } else if raid_hours {
+            (0.78, 0.0032, [0.27, 0.85, 0.42]) // raid hours, green
         } else {
             (0.80, 0.0022, [0.50, 0.54, 0.60])
         };
@@ -519,8 +532,7 @@ fn build_clock(v: &mut Vec<Vertex>, sx: f32, sy: f32) {
     // readout near their tips, engraved (dark) into the light hand.
     let hour_len = 0.50;
     let min_len = 0.78;
-    let weekday = (1.0..=5.0).contains(&dow); // Mon..Fri; Sun(0) and Sat(6) stay dark
-    let engrave = hand_number_color(weekday, hour_f);
+    let engrave = hand_number_color(dow as usize, hour_f);
     add_hand(v, frac_week, hour_len, 0.10, 0.026, [0.93, 0.95, 0.99]); // hour
     add_hand_number(v, frac_week, hour_len, 0.040, 0.0030, engrave, &format!("{:02}", h_i));
     add_hand(v, frac_hour, min_len, 0.12, 0.018, [0.74, 0.80, 0.92]); // minute
