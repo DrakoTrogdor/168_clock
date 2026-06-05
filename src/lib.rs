@@ -84,7 +84,7 @@ const DAY_NAMES: [&str; 7] = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
 // raid window itself.
 const DAY_GRAY: [f32; 3] = [0.38, 0.41, 0.46];
 const RAID_GREEN: [f32; 3] = [0.27, 0.70, 0.39];
-const RAID_GREEN_DIM: [f32; 3] = [0.33, 0.55, 0.42];
+const RAID_GREEN_DIM: [f32; 3] = [0.36, 0.50, 0.45];
 
 #[repr(C)]
 #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
@@ -940,7 +940,7 @@ fn load_icon() -> Option<winit::window::Icon> {
 fn build_window(elwt: &EventLoopWindowTarget<()>) -> Window {
     #[allow(unused_mut)]
     let mut builder = WindowBuilder::new()
-        .with_title(format!("168-Hour Week Clock v{}", env!("WEEK_CLOCK_VERSION")))
+        .with_title("Raid Time")
         .with_window_icon(load_icon())
         .with_inner_size(LogicalSize::new(720.0, 720.0));
     // On macOS/Linux a transparent window lets the desktop show through the
