@@ -79,14 +79,12 @@ const SAMPLE_COUNT: u32 = 4; // 4x MSAA for smooth curves and thin hands.
 // Day names, clockwise from the top (Sunday).
 const DAY_NAMES: [&str; 7] = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
 
-// Raid edition: the bezel is muted gray every day except the two raid nights,
-// Thursday and Friday, which are green. (Clockwise from the top, Sunday.)
-const DAY_COLORS: [[f32; 3]; 7] = {
-    const GRAY: [f32; 3] = [0.38, 0.41, 0.46];
-    const GREEN: [f32; 3] = [0.27, 0.70, 0.39];
-    //  Sun   Mon   Tue   Wed   Thu    Fri    Sat
-    [GRAY, GRAY, GRAY, GRAY, GREEN, GREEN, GRAY]
-};
+// Raid edition bezel colors. Most days are flat gray; the two raid nights
+// (Thursday, Friday) are a muted green that brightens to full green across the
+// raid window itself.
+const DAY_GRAY: [f32; 3] = [0.38, 0.41, 0.46];
+const RAID_GREEN: [f32; 3] = [0.27, 0.70, 0.39];
+const RAID_GREEN_DIM: [f32; 3] = [0.33, 0.55, 0.42];
 
 #[repr(C)]
 #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
@@ -487,9 +485,25 @@ fn build_clock(v: &mut Vec<Vertex>, sx: f32, sy: f32) {
     // Dark face.
     add_disk(v, 0.0, 0.0, 0.92, [0.08, 0.09, 0.11], 128);
 
-    // Seven colored day arcs forming the bezel (Sun at top, clockwise).
-    for (d, &color) in DAY_COLORS.iter().enumerate() {
-        add_arc(v, d as f64 / 7.0, (d + 1) as f64 / 7.0, 0.86, 0.96, color, 24);
+    // Day bezel (Sun at top, clockwise). Most days are a flat gray arc; the two
+    // raid nights (Thu, Fri) are muted green, brightening to full green across
+    // the raid window. Segment count tracks arc length (~1 per hour).
+    let bezel = |v: &mut Vec<Vertex>, a: f64, b: f64, c: [f32; 3]| {
+        let n = (((b - a) * 168.0).round() as usize).max(2);
+        add_arc(v, a, b, 0.86, 0.96, c, n);
+    };
+    for d in 0..7 {
+        let (a, b) = (d as f64 / 7.0, (d + 1) as f64 / 7.0);
+        match raid_window(d) {
+            Some((s, e)) => {
+                let rs = (d as f64 * 24.0 + s) / 168.0; // raid start, as week fraction
+                let re = (d as f64 * 24.0 + e) / 168.0; // raid end
+                bezel(v, a, rs, RAID_GREEN_DIM);
+                bezel(v, rs, re, RAID_GREEN);
+                bezel(v, re, b, RAID_GREEN_DIM);
+            }
+            None => bezel(v, a, b, DAY_GRAY),
+        }
     }
 
     // 60 minute/second ticks set just inside the outer edge of the colored
