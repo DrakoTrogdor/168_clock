@@ -11,7 +11,7 @@ crate-type = ["rlib", "cdylib"]
 path = "src/lib.rs"
 
 [[bin]]
-name = "week-clock"
+name = "raid_time"
 path = "src/main.rs"
 
 [dependencies]
